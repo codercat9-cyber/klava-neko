@@ -69,31 +69,12 @@ internal static class CodexCli
     }
 
     /// <summary>
-    /// Модели для меню: та, что стоит в ~/.codex/config.toml (model = "…"), и все, что Codex видел у подписки
-    /// (models_cache.json — его обновляет сам Codex, так что новые модели появятся без правок Клавы).
+    /// Модели для меню — те, что Codex сам получил для этой подписки (models_cache.json; его обновляет сам Codex, так что
+    /// новые модели появятся без правок Клавы).
     /// </summary>
-    public static List<string> Models()
-    {
-        var list = new List<string>();
-        var toml = Path.Combine(CodexHome, "config.toml");
-        try
-        {
-            if (File.Exists(toml))
-                foreach (var raw in File.ReadLines(toml))
-                {
-                    var line = raw.Trim();
-                    if (line.StartsWith('[')) break;   // только верхний уровень, не профили
-                    if (!line.StartsWith("model", StringComparison.Ordinal)) continue;
-                    var eq = line.IndexOf('=');
-                    if (eq < 0 || line[..eq].Trim() != "model") continue;
-                    var v = line[(eq + 1)..].Trim().Trim('"', '\'');
-                    if (v.Length > 0) list.Add(v);
-                }
-        }
-        catch (IOException) { }
-        foreach (var m in CachedModels()) if (!list.Contains(m, StringComparer.OrdinalIgnoreCase)) list.Add(m);
-        return list;
-    }
+    public static List<string> Models() => CachedModels();
+    // Модель из ~/.codex/config.toml сюда НЕ берётся: Клава запускает Codex с --ignore-user-config, а модель оттуда
+    // подписка может и не давать (21.11: gpt-6-astra — «not supported when using Codex with a ChatGPT account»).
 
     /// <summary>Модели, которые Codex сам видел у подписки (~/.codex/models_cache.json) — для меню. Пусто — кэша нет.</summary>
     public static List<string> CachedModels()

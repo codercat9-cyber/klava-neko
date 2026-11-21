@@ -552,8 +552,10 @@ internal sealed partial class Brain : IDisposable
         {
             var b = chain[i];
             LastBrainId = b.Id;
-            var e = AskOneAsync(b, userText, context, image, approve, toolsTurn && ToolsTurn(b, userText), null, ct, hasBackup: i < chain.Count - 1)
-                .GetAsyncEnumerator(ct);
+            var last = i == chain.Count - 1;
+            using var memberCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var e = AskOneAsync(b, userText, context, image, approve, toolsTurn && ToolsTurn(b, userText), null, memberCts.Token, hasBackup: !last)
+                .GetAsyncEnumerator(memberCts.Token);
             var spoke = false;
             string? fail = null;
             try
@@ -561,7 +563,26 @@ internal sealed partial class Brain : IDisposable
                 while (true)
                 {
                     bool has;
-                    try { has = await e.MoveNextAsync(); }
+                    try
+                    {
+                        var next = e.MoveNextAsync().AsTask();
+                        // запасной, который молчит, — тоже мимо: 21.11 AG на gemini-4-hydrogen-high дал первую фразу через
+                        // 18 с, и пока она «думала», друзья успевали переспросить три раза. Последнего ждём сколько надо.
+                        if (!spoke && !last)
+                        {
+                            var limit = TaskIntent(userText) ? 20_000 : 8_000;
+                            if (await Task.WhenAny(next, Task.Delay(limit, ct)) != next && !TurnUsedTools)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                memberCts.Cancel();
+                                try { await next; } catch (Exception) { }
+                                fail = $"молчит {limit / 1000} с";
+                                if (!b.IsLocal && b.ModelsFromServer) BrainGuard.Cool(b, ModelFor(b, userText, image), TimeSpan.FromSeconds(90), fail);
+                                break;
+                            }
+                        }
+                        has = await next;
+                    }
                     catch (Exception ex) when (!ct.IsCancellationRequested && !spoke && !TurnUsedTools) { fail = ex.Message; break; }
                     if (!has) break;
                     spoke = true;
@@ -850,19 +871,42 @@ internal sealed partial class Brain : IDisposable
             var prompt = $"{system}\n\n{HistorySeed()}Сейчас тебе говорят:\n{userContent}\n\n" +
                          "(Ответь только репликой Клавы, как в живом голосовом разговоре: без пояснений, без кода, без команд и без списков.)";
             var pendingCx = new StringBuilder();
-            await foreach (var chunk in CodexCli.AskAsync(ModelFor(p, userText, image), effort, prompt, image, TimeSpan.FromSeconds(task ? 150 : 75), ct))
+            var cxTimeout = TimeSpan.FromSeconds(task ? 150 : 75);
+            var cxModel = ModelFor(p, userText, image);
+            if (cxModel.Length > 0 && BrainGuard.CooledFor(p, cxModel) is not null) cxModel = "";
+            var cx = CodexCli.AskAsync(cxModel, effort, prompt, image, cxTimeout, ct).GetAsyncEnumerator(ct);
+            bool hasCx;
+            try { hasCx = await cx.MoveNextAsync(); }
+            catch (InvalidOperationException ex) when (cxModel.Length > 0 && ex.Message.Contains("not supported", StringComparison.OrdinalIgnoreCase))
             {
-                onFirstToken?.Invoke();
-                spokenAll.Append(chunk);
-                pendingCx.Append(chunk);
-                foreach (var ph in CutPhrases(pendingCx, ref emotion, final: false, splitFirst: spoken.Count == 0))
-                {
-                    yield return ph;
-                    spoken.Add(ph);
-                    if (spoken.Count(x => !x.Part) >= limit) { cut = true; break; }
-                }
-                if (cut) break;
+                // 21.11: в меню была gpt-6-astra (из ~/.codex/config.toml), а подписка ChatGPT её не даёт — «model is not
+                // supported when using Codex with a ChatGPT account». Модель — в сторону, выбор — на модель Codex по умолчанию
+                BrainGuard.Cool(p, cxModel, TimeSpan.FromHours(3), "модель не поддерживается подпиской ChatGPT");
+                Log.Write($"мозг {p.Id}: {cxModel} подписка ChatGPT не даёт — беру модель Codex по умолчанию");
+                if (p.Model == cxModel) { p.Model = ""; _cfg.Save(); }
+                await cx.DisposeAsync();
+                cx = CodexCli.AskAsync("", effort, prompt, image, cxTimeout, ct).GetAsyncEnumerator(ct);
+                hasCx = await cx.MoveNextAsync();
             }
+            try
+            {
+                while (hasCx)
+                {
+                    var chunk = cx.Current;
+                    onFirstToken?.Invoke();
+                    spokenAll.Append(chunk);
+                    pendingCx.Append(chunk);
+                    foreach (var ph in CutPhrases(pendingCx, ref emotion, final: false, splitFirst: spoken.Count == 0))
+                    {
+                        yield return ph;
+                        spoken.Add(ph);
+                        if (spoken.Count(x => !x.Part) >= limit) { cut = true; break; }
+                    }
+                    if (cut) break;
+                    hasCx = await cx.MoveNextAsync();
+                }
+            }
+            finally { await cx.DisposeAsync(); }
             if (!cut)
                 foreach (var ph in CutPhrases(pendingCx, ref emotion, final: true, splitFirst: spoken.Count == 0)) { yield return ph; spoken.Add(ph); }
             if (remember) Remember(userText, cut, spoken, spokenAll, actions);

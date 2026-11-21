@@ -87,6 +87,16 @@ internal sealed partial class OverlayForm : Form
     private bool _turnIsUser;
     private List<(string Speaker, string Text, DateTime Time)>? _turnBatch;
     private int _merges;
+    /// <summary>Когда начался текущий ход (дозаказ — только пока он свежий, см. MergeWindow).</summary>
+    private DateTime _turnStartedAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Дозаказ (переспросить мозг с полной репликой) — только пока ход свежий: мозг толком не начал, перезапуск почти
+    /// даром. Позже мысль не рвём: она отвечает на начатое, а новое берёт сразу следом. Друг 22.11: «мы ей алё-алё, а она
+    /// "думаю"… начала одну мысль, бросила, начала ещё две — и обрывается на полуслове, как пьяная спросонья» — журнал
+    /// 21.11: до трёх дозаказов подряд, каждый заново запускал 10–18 с раздумий мозга.
+    /// </summary>
+    private static readonly TimeSpan MergeWindow = TimeSpan.FromSeconds(2.5);
     // «поверх всех»: сторож смены активного окна (Win+D, полноэкранные окна)
     private IntPtr _winEventHook;
     private Native.WinEventProc? _winEventProc;
@@ -1513,7 +1523,10 @@ internal sealed partial class OverlayForm : Form
         // 7. Во временный буфер. Дозаказ: она ещё думает над прошлым (не заговорила, инструменты не трогала) —
         //    отменяем тот запрос и отправляем всё вместе, чтобы не отвечать на половину мысли.
         var speaker = who ?? "Друг";
-        var mergeable = _busy && !_voiceTurn && !_speaking && _turnIsUser && _turnBatch is { Count: > 0 } && !_brain.TurnUsedTools && _merges < 3;
+        var mergeable = _busy && !_voiceTurn && !_speaking && _turnIsUser && _turnBatch is { Count: > 0 } && !_brain.TurnUsedTools && _merges < 2
+                        && DateTime.UtcNow - _turnStartedAt < MergeWindow;
+        if (!mergeable && _busy && !_speaking && _turnIsUser && _turnBatch is { Count: > 0 })
+            Log.Write($"не перебиваю мысль (думает {(DateTime.UtcNow - _turnStartedAt).TotalSeconds:F1} с): «{text}» — отвечу следом");
         int batchCount;
         lock (_batchGate)
         {
@@ -2338,6 +2351,7 @@ internal sealed partial class OverlayForm : Form
         _turnInput = userText;
         _turnIsUser = isUser;
         _turnBatch = batch;
+        _turnStartedAt = DateTime.UtcNow;
         UpdateDeaf();
         Log.Write($"друг: «{userText}»");
         if (isUser) _lastTalk = DateTime.UtcNow;
