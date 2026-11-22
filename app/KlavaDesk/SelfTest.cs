@@ -47,6 +47,9 @@ internal static class SelfTest
                 ("Дипсик — DeepSeek V4.1 Flash", "Дипсик: deepseek-flash — нет денег на счету (402)"),
                 ("Локалка — Qwen3.6-35B-A3B uncensored", "Локалка: не слушает http://127.0.0.1:8090/v1 (свой мозг не запущен)")]));
             Check($"вслух — почему: «{why}»", why.Contains("Антигравити на лимите") && why.Contains("Дипсик без денег") && why.Contains("локалка лежит"));
+            var dupId = CodexCli.ReadEvent("{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"ок\"}}");
+            Check("Codex: событие с двумя «id» (22.11) не роняет ответ, текст читается", dupId.Type == "item.completed" && dupId.ItemType == "agent_message" && dupId.Text == "ок");
+            Check("Codex: битая строка событий — пустой разбор, без исключения", CodexCli.ReadEvent("{\"type\":").Type is null);
             var probe = new BrainProfile { Id = "selftest-guard", Name = "проба" };
             BrainGuard.Cool(probe, "m1", TimeSpan.FromMinutes(5), "проба");
             Check("отдых модели виден, соседняя модель свободна", BrainGuard.CooledFor(probe, "m1") is { } l && l > TimeSpan.FromMinutes(4) && BrainGuard.CooledFor(probe, "m2") is null);

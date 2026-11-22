@@ -76,6 +76,34 @@ internal static class CodexCli
     // Модель из ~/.codex/config.toml сюда НЕ берётся: Клава запускает Codex с --ignore-user-config, а модель оттуда
     // подписка может и не давать (21.11: gpt-6-astra — «not supported when using Codex with a ChatGPT account»).
 
+    /// <summary>Нужное из события codex exec --json: тип, тип элемента, текст сообщения, текст ошибки.</summary>
+    internal readonly record struct CodexEvent(string? Type, string? ItemType, string? Text, string? Error);
+
+    /// <summary>
+    /// Разбор строки событий. JsonDocument, а не JsonNode: 22.11 Codex прислал элемент с двумя полями «id», JsonNode на
+    /// дублирующемся ключе бросает ArgumentException — ответ обрывался на полуслове («проверю количество жидкости…» — и
+    /// тишина). Кривое событие — пустой разбор: его просто пропускаем.
+    /// </summary>
+    internal static CodexEvent ReadEvent(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return default;
+            static string? Str(JsonElement e, string name) =>
+                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var type = Str(root, "type");
+            string? itemType = null, text = null, error = null;
+            if (root.TryGetProperty("item", out var item)) { itemType = Str(item, "type"); text = Str(item, "text"); }
+            if (root.TryGetProperty("error", out var err))
+                error = err.ValueKind == JsonValueKind.String ? err.GetString() : Str(err, "message") ?? err.GetRawText();
+            error ??= Str(root, "message");
+            return new CodexEvent(type, itemType, text, error);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException) { return default; }
+    }
+
     /// <summary>Модели, которые Codex сам видел у подписки (~/.codex/models_cache.json) — для меню. Пусто — кэша нет.</summary>
     public static List<string> CachedModels()
     {
@@ -159,22 +187,13 @@ internal static class CodexCli
                 }
                 if (line is null) break;
                 if (!line.StartsWith('{')) continue;
-                JsonNode? ev;
-                try { ev = JsonNode.Parse(line); }
-                catch (JsonException) { continue; }
-                if (ev is null) continue;
-                var type = ev["type"]?.GetValue<string>();
-                var item = ev["item"];
-                if (type == "item.completed" && item?["type"]?.GetValue<string>() == "agent_message")
+                var ev = ReadEvent(line);
+                if (ev.Type == "item.completed" && ev.ItemType == "agent_message")
                 {
-                    var text = item["text"]?.GetValue<string>();
-                    if (!string.IsNullOrWhiteSpace(text)) { said = true; yield return text; }
+                    if (!string.IsNullOrWhiteSpace(ev.Text)) { said = true; yield return ev.Text; }
                 }
-                else if (type is "turn.failed" or "error")
-                {
-                    var errNode = ev["error"];
-                    failure = (errNode?["message"] ?? ev["message"])?.ToString() ?? ev.ToJsonString();
-                }
+                else if (ev.Type is "turn.failed" or "error")
+                    failure = ev.Error ?? line;
             }
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
             if (!said)

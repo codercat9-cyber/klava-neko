@@ -90,6 +90,22 @@ internal sealed partial class OverlayForm : Form
     /// <summary>Когда начался текущий ход (дозаказ — только пока он свежий, см. MergeWindow).</summary>
     private DateTime _turnStartedAt = DateTime.MinValue;
 
+    /// <summary>Когда каждого из своих последний раз приняли по голосу (для «продолжения разговора»).</summary>
+    private readonly Dictionary<string, DateTime> _memberHeardAt = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// С ней сейчас разговаривает ровно один из своих: его приняли за последние 45 с, а других своих — не меньше 3 минут
+    /// назад. null — разговор общий или его нет (тогда короткую неузнанную фразу никому не приписываем).
+    /// </summary>
+    private string? ContinuingTalk(IReadOnlyCollection<string> members)
+    {
+        var now = DateTime.UtcNow;
+        var recent = _memberHeardAt.Where(kv => members.Contains(kv.Key)).OrderByDescending(kv => kv.Value).ToList();
+        if (recent.Count == 0 || now - recent[0].Value > TimeSpan.FromSeconds(45)) return null;
+        if (recent.Count > 1 && now - recent[1].Value < TimeSpan.FromMinutes(3)) return null;
+        return recent[0].Key;
+    }
+
     /// <summary>
     /// Дозаказ (переспросить мозг с полной репликой) — только пока ход свежий: мозг толком не начал, перезапуск почти
     /// даром. Позже мысль не рвём: она отвечает на начатое, а новое берёт сразу следом. Друг 22.11: «мы ей алё-алё, а она
@@ -1254,7 +1270,11 @@ internal sealed partial class OverlayForm : Form
         // 0. Её собственный голос из колонок: только если её речь звучала одновременно с этой фразой.
         //    Бывает, что друг заговорил сразу после неё и детектор склеил эхо и его ответ в одну фразу —
         //    тогда выкидываем только куски-эхо, а его слова (и их кусок звука для узнавания голоса) идут дальше.
-        if (!ptt && hasWords && EchoPhrases(endedAt, seconds) is { Count: > 0 } said && EchoMatch(said, text))
+        // Эхо и по кускам: 22.11 её «Мур, доброй ночи, я почти восемь часов…» шло хвостом после слов друга, всё вместе
+        // на эхо не тянуло (меньше 60 % слов), кусок её голоса остался — и отпечаток смеси «узнал» Аксюту, фраза друга
+        // с «ку-ку» ушла в мусор. Теперь хватает одного куска-эха: он вырезается, слова друга идут дальше.
+        if (!ptt && hasWords && EchoPhrases(endedAt, seconds) is { Count: > 0 } said
+            && (EchoMatch(said, text) || segments.Count > 1 && segments.Any(s => EchoMatch(said, s.Text))))
         {
             var kept = segments.Where(s => !EchoMatch(said, s.Text) && ContentWords(s.Text).Count > 0).ToList();
             if (kept.Count == 0 || segments.Count <= 1)
@@ -1409,12 +1429,23 @@ internal sealed partial class OverlayForm : Form
                                "Если это ты — перезапиши голос: меню → «Голосовые профили» → «Новый профиль».");
                     }
                 }
+                else if (!accepted && hasWords && !selfPossible && ContinuingTalk(members) is { } talker && bestOther.Sim < thr)
+                {
+                    // Продолжение разговора: свой только что говорил с ней один, она сейчас молчит (её эха быть не может),
+                    // чужой голос уверенно не узнан — короткую фразу отдаём ему. Друг 22.11: «глуховата: два раза про
+                    // "ку-ку, мой мальчик" повторял» — «Ку-ку.» Кота шло с баллом 0,16–0,25 и выкидывалось как чужое.
+                    accepted = true;
+                    who = talker;
+                    Log.Write($"компания: продолжение разговора с {HumanName(talker)} — принимаю (свой {bestMember.Name} {bestMember.Sim:F2}, " +
+                              $"чужой {bestOther.Name} {bestOther.Sim:F2}, порог {thr:F2}) — «{text}»");
+                }
                 else if (!accepted)
                 {
                     Log.Write($"компания: не свой голос ({bestMember.Name} {bestMember.Sim:F2} < {thr:F2} или ближе {bestOther.Name} {bestOther.Sim:F2}) — «{text}»");
                     if (hasWords) Post(new { type = "heard", text = $"🚫 {HumanName(who ?? "не свой")}: {text}" });
                 }
             }
+            if (accepted && who is not null && members.Contains(who)) _memberHeardAt[who] = DateTime.UtcNow;
         }
 
         // поёт: «стоп» и «Клава» — только от уверенно узнанного своего из тех, кто здесь
