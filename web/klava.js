@@ -815,10 +815,11 @@ function showBubble(text) {
   bubble.classList.remove('low');
   bubble.textContent = text;
   bubble.classList.add('show');
-  const h = headCircle();
-  // запас 24 px: голова кивает и склоняется — облачко не должно упираться в край и прыгать
-  bubbleLow = h.y - h.r * 1.1 - 8 - bubble.offsetHeight < 28;
-  bubble.classList.toggle('low', bubbleLow);
+  // Облачко ВСЕГДА над головой (друг 22.11: «неважно, какой масштаб, — текст должен быть над башкой»). Раньше, если
+  // по расчёту места над макушкой не хватало, оно уезжало вниз окна на ноги; теперь в тесноте просто прижимается
+  // к верхнему краю окна (placeHeadUi: top не меньше 4 px).
+  bubbleLow = false;
+  bubble.classList.remove('low');
   bubbleTop = -1;
 }
 function hideBubbleLater() {
@@ -826,7 +827,8 @@ function hideBubbleLater() {
   bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 3500);
 }
 // Облачко стояло у верхнего края окна — ровно на лице (друг 28.09: «текст её перекрывает, это комично»). Теперь по
-// проекции головы: над макушкой, если влезает; не влезает — внизу окна поверх ног, компактнее. «Думаю…» — над головой.
+// проекции головы: над макушкой; в тесноте — прижато к верху окна (вниз на ноги больше не уезжает, друг 22.11).
+// «Думаю…» — над головой.
 function placeHeadUi() {
   const showB = bubble.classList.contains('show'), showS = stateEl.classList.contains('show');
   if (!showB && !showS) return;
