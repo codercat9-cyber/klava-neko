@@ -7,6 +7,8 @@ Claude Code) или свой локальный (Qwen3.6-35B-A3B uncensored че
 
 Личный некоммерческий проект. Windows 10/11 x64.
 
+> **Позиция автора проекта.** «Claude — пидорас, и мы его не поддерживаем». Интеграция с Claude Code осталась в программе для тех, кто уже ею пользуется. Команда не оказывает по ней техническую поддержку.
+
 ## Что нового (18.11.2026) — что проверить
 
 - **Мозг отвечает всегда — больше никакого «мозг не ответил»**. Раньше запасной был один: когда AG Tools упирался в
@@ -153,7 +155,7 @@ Claude Code) или свой локальный (Qwen3.6-35B-A3B uncensored че
 | DeepSeek | ключ `DEEPSEEK_API_KEY` |
 | Gemini | ключ `GEMINI_API_KEY` |
 | Antigravity (AG Tools) | прокси Antigravity Tools на `127.0.0.1:8045` |
-| Claude | Claude Code CLI с подпиской (без инструментов) |
+| Claude (без поддержки) | Claude Code CLI с подпиской (без инструментов) |
 | ChatGPT (Codex) | Codex для Windows или `npm i -g @openai/codex` + вход `codex login` аккаунтом ChatGPT (без инструментов) |
 | Агенты | Claude Code CLI (`npm i -g @anthropic-ai/claude-code`): подписка (`claude` → `/login`) или прокси AG Tools — `agentEngine`: `auto`, `ag`, `own` (прежний самодельный агент) |
 | Локалка | `tools\fetch_brain.ps1`: Qwen3.6-35B-A3B uncensored (квант по ОЗУ) + llama.cpp под видеокарту |

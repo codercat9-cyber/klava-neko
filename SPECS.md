@@ -84,7 +84,7 @@ flowchart LR
     batch --> brain[Brain: запасной мозг, честность, реплики посреди задачи]
     brain -->|OpenAI API| cloud[DeepSeek / Gemini / AG Tools :8045]
     brain -->|OpenAI API| local[llama-server :8090 Qwen3.6]
-    brain -->|CLI| cc[Claude Code]
+    brain -->|CLI| cc[Claude Code — без поддержки]
     brain <-->|вызовы| tools[Инструменты: shell, файлы, лапки, глаза, Paint, браузер]
     brain -->|фразы| voice{Голос}
     voice -->|full| qwen[tts/server.py :8095 Qwen3-TTS]
